@@ -1,76 +1,88 @@
 # Razer Battery Tray
 
-One Rust tray process with a GTK4 settings window. Every collector is a short-lived executable that prints a JSON report. The two included scripts are working examples of this interface.
+A Linux tray app that shows battery levels for OpenRazer devices and BlackShark headsets. Each device gets its own icon, with optional percentage overlays.
 
-- [openrazer](collectors/openrazer) discovers devices on the OpenRazer session bus and checks each for battery support.
-- [blackshark](collectors/blackshark) queries blacksharkd for live battery and charging status and falls back to its cached percentage.
+## Screenshots
 
-Both scripts use `/usr/bin/python3` and the system D-Bus bindings (`python-dbus` on Arch Linux or `python3-dbus` on Debian). Each script can run directly from a terminal in your desktop session.
+**Battery fill**
 
-## Try it on KDE Plasma
+![Headset and mouse icons filled to different battery levels, including turquoise for charging.](docs/images/battery-fill.png)
 
-The bundled Linux x86-64 executable is in `target/release/`. Run this from the extracted project directory in a graphical session with GTK 4.10+ and a StatusNotifierItem host.
+**Percentage overlay**
+
+![The same device icons with outlined battery percentages.](docs/images/battery-percent.png)
+
+## Install
+
+### Arch Linux and CachyOS (x86-64)
+
+Download the package and `SHA256SUMS` from [GitHub Releases](https://github.com/Johannes7k75/razer-battery-tray/releases). In a desktop terminal, open the download folder and run the following, using the filename for the version you downloaded.
 
 ```sh
-./target/release/razer-battery-tray --settings
+sha256sum --check SHA256SUMS
+sudo pacman -U ./razer-battery-tray-0.1.0-1-x86_64.pkg.tar.zst
+systemctl --user enable --now razer-battery-tray.service
 ```
 
-On first launch the app copies the two scripts into `${XDG_DATA_HOME:-$HOME/.local/share}/razer-battery-tray/collectors/`. Open **Collectors** and enable the scripts you want. On upgrade, the app migrates the old intervals, activation and device settings. Prior activation applies only to the exact bundled content.
+### From source
 
-Edit the installed files to customize either collector. Re-enable a changed script to approve it. The app upgrades the original OpenRazer script to detect wireless disconnects, preserving custom scripts and removals. To restore a removed collector, copy it from `collectors/` back into the folder with its original filename and executable permissions.
-
-Select **Show in tray** for the Basilisk and BlackShark. The colored portion of each silhouette fills from the bottom. **Show digits** overlays the percentage with a 2 px dark outline.
-
-**Icon colors** sets the shared palette and the upper limit of each band. Defaults are red through 15%, orange through 30%, yellow through 60% and green above 60%. Charging overrides the band color with turquoise. Left-click any icon for settings. Right-click for readings, refresh and quit. Closing the window keeps the application running. Starting a second copy brings the existing window forward.
-
-**General** controls low battery notifications, the threshold (20% by default), hiding disconnected devices, and login startup. Notifications apply to all devices from enabled collectors, including devices with hidden icons. OpenRazer can also send battery notifications independently. Preferences are stored in `$XDG_CONFIG_HOME/razer-battery-tray/config.toml`, normally under `~/.config`.
-
-For a desktop smoke test, compare the two battery levels with the existing trays. Disconnect, reconnect and charge each device. Verify that settings survive a restart and that removing the last selected icon leaves a settings icon. Quit the test instance when finished.
-
-## Build and test
-
-Install Rust with Cargo, a C compiler, pkg-config, and GTK4 development files. The Rust core uses Tokio, zbus and Cairo. The GTK view in `src/settings.c` builds via pkg-config.
+You’ll need a systemd user session, a compatible tray such as KDE Plasma, and Rust, Cargo, Make, a C compiler, pkg-config, and GTK 4.10+ development files. The included collectors use Python 3, its D-Bus bindings, and the OpenRazer or BlackShark daemon for your devices.
 
 ```sh
-cargo test --locked
-cargo build --release --locked
+git clone https://github.com/Johannes7k75/razer-battery-tray.git
+cd razer-battery-tray
+make install
 ```
 
-## User service
+The installer builds the app, starts its user service, and enables it at login. Once it’s running, the installer stops any legacy BlackShark and Razer tray services and masks the legacy Razer tray so it stays stopped on USB reconnect.
 
-To make login startup available, install the executable and unit for your account.
+## Set up your devices
 
-```sh
-install -Dm755 target/release/razer-battery-tray ~/.local/bin/razer-battery-tray
-install -Dm644 packaging/razer-battery-tray.service ~/.config/systemd/user/razer-battery-tray.service
-systemctl --user daemon-reload
-```
+Click the tray icon to open settings, then choose the collectors you need.
 
-**Start at login** toggles the new service for future sessions. The installed razer-tray-bin package also has a USB hotplug rule that starts razer-tray.service. When migrating later, mask that old tray service for your account and disable blackshark-tray.service. Keep blacksharkd and OpenRazer active.
+| Collector | Reads battery data from |
+| --- | --- |
+| [openrazer](collectors/openrazer) | OpenRazer devices with battery support, including the Basilisk V3 Pro |
+| [blackshark](collectors/blackshark) | The BlackShark V2 X HyperSpeed through `blacksharkd` |
 
-## Add a collector
+Enable the collector in **Collectors**. Once its devices appear under **Devices**, select **Show in tray** for each one you want to monitor. Adjust the polling interval in **Collectors**, the palette in **Icon colors**, and offline visibility in **General**.
 
-Choose **Collectors → Open collector folder**. The default directory is `~/.local/share/razer-battery-tray/collectors/`, respecting XDG_DATA_HOME. To try five simulated devices, including two mice with the same model name, run
+## Create a collector
 
-```sh
-install -Dm755 examples/demo.sh "${XDG_DATA_HOME:-$HOME/.local/share}/razer-battery-tray/collectors/demo"
-```
-
-Enable **demo** in Collectors. Removing the file removes the source and its icons. Changing its contents requires enabling it again. The app watches the folder and periodically rescans it. Click **Refresh** to rescan immediately.
-
-Any executable regular file with a non-hidden filename can be a collector. Scripts need a shebang. The program runs with your account permissions, inherits your environment, and receives no arguments. Use absolute paths or XDG directories to find resources because the app launches the verified file through an open descriptor. Only enable trusted programs.
-
-Exit successfully and print one UTF-8 JSON object to stdout per invocation. Send diagnostics to stderr. For example, a collector reading a battery from Linux sysfs could contain
+A collector is an executable that the tray runs at the polling interval. Each run prints one JSON report to stdout and exits. Start with this test script, which reports a mouse at 84%.
 
 ```sh
+collector_dir="${XDG_DATA_HOME:-$HOME/.local/share}/razer-battery-tray/collectors"
+mkdir -p "$collector_dir"
+cat > "$collector_dir/example-mouse" <<'EOF'
 #!/bin/sh
-set -eu
-battery=/sys/class/power_supply/BAT0
-level=$(cat "$battery/capacity")
-printf '{"version":1,"devices":[{"id":"BAT0","name":"Laptop","kind":"battery","connected":true,"battery":%s}]}\n' "$level"
+cat <<'JSON'
+{
+  "version": 1,
+  "devices": [
+    {"id": "my-mouse", "name": "Example mouse", "kind": "mouse",
+     "connected": true, "battery": 84, "charging": false}
+  ]
+}
+JSON
+EOF
+chmod +x "$collector_dir/example-mouse"
+"$collector_dir/example-mouse"
 ```
 
-- Each entry requires a stable, unique string `id`, a `name`, a `kind` and a boolean `connected`. Use `mouse`, `keyboard`, `controller` or `headset` for the matching silhouette. Other kinds use the battery symbol.
-- Optional fields are integer `battery` (0–100), boolean `charging` and string `serial`. Omit unknown values or use null. When serials match, the first enabled collector in filename order supplies the reading.
-- Return the full device list each time. Omitted devices are marked disconnected for the session. Settings are keyed by collector name and device ID.
-- OpenRazer and BlackShark start at 5 seconds. New scripts default to 30 seconds. BlackShark updates arrive on each poll or manual refresh. Each can be set from 1 to 3600 seconds. Runs time out after 5 seconds and have a 1 MiB stdout limit. Invalid responses appear in Collectors and are retried on the next poll.
+In **Collectors**, click **Refresh** and enable **example-mouse**. Then select **Show in tray** for **Example mouse** on the **Devices** tab.
+
+For a real device, replace the sample values with readings from your device or service. Keep the `id` stable between runs so the tray remembers its settings. Report `connected: false` when the device goes offline. Send diagnostics to stderr so stdout stays valid JSON. After editing a collector, enable it again to approve the updated script.
+
+See the [collector guide](docs/collectors.md) for supported fields, polling limits, and a sysfs battery example.
+
+## Release a version
+
+Update the version in `Cargo.toml` and `Cargo.lock`, then commit the release changes. Create and push a matching tag.
+
+```sh
+git tag -a v0.1.0 -m "Razer Battery Tray v0.1.0"
+git push origin v0.1.0
+```
+
+GitHub Actions tests the tagged code, builds the Arch package and checksum, and publishes them to GitHub Releases.

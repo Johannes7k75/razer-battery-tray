@@ -407,18 +407,20 @@ async fn run(
         app.publish(&bus, &display, &ui);
     }
 }
-async fn register_control(bus: &Connection, tx: Sender) -> Result<bool> {
-    // Creating the object server immediately spawns a zbus dispatcher.
-    bus.object_server().at("/Tray", Control(tx)).await?;
+async fn register_control(
+    builder: zbus::connection::Builder<'_>,
+    tx: Sender,
+) -> Result<Option<Connection>> {
+    let bus = builder.serve_at("/Tray", Control(tx))?.build().await?;
     match bus
         .request_name_with_flags(APP, zbus::fdo::RequestNameFlags::DoNotQueue.into())
         .await
     {
-        Ok(_) => Ok(true),
+        Ok(_) => Ok(Some(bus)),
         Err(zbus::Error::NameTaken) => {
             bus.call_method(Some(APP), "/Tray", Some(APP), "Show", &())
                 .await?;
-            Ok(false)
+            Ok(None)
         }
         Err(error) => Err(error.into()),
     }
@@ -433,11 +435,14 @@ fn main() -> Result<()> {
         .worker_threads(3)
         .enable_all()
         .build()?;
-    let bus = rt.block_on(Connection::session())?;
     let (tx, rx) = mpsc::unbounded_channel();
-    if !rt.block_on(register_control(&bus, tx.clone()))? {
+    let Some(bus) = rt.block_on(register_control(
+        zbus::connection::Builder::session()?,
+        tx.clone(),
+    ))?
+    else {
         return Ok(());
-    }
+    };
     let dir = xdg("XDG_DATA_HOME", ".local/share").join("razer-battery-tray/collectors");
     std::fs::create_dir_all(&dir)?;
     let config_path = xdg("XDG_CONFIG_HOME", ".config").join("razer-battery-tray/config.toml");

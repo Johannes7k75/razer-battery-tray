@@ -316,8 +316,7 @@ pub async fn run(bus: Connection, mut rx: tokio::sync::watch::Receiver<Vec<View>
 #[cfg(test)]
 #[tokio::test]
 async fn tray_protocol() {
-    let (server, client) = crate::tests::pair().await;
-    tokio::task::yield_now().await;
+    let (server, client) = crate::tests::peer_builders();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let view = View::new(
         "test".into(),
@@ -329,16 +328,15 @@ async fn tray_protocol() {
         labels: vec!["Headset".into()],
         revision: 1,
     }));
-    server
-        .object_server()
-        .at(ITEM, Item(shared.clone(), tx.clone()))
+    let _server = server
+        .serve_at(ITEM, Item(shared.clone(), tx.clone()))
+        .unwrap()
+        .serve_at(MENU, Menu(shared, tx))
+        .unwrap()
+        .build()
         .await
         .unwrap();
-    server
-        .object_server()
-        .at(MENU, Menu(shared, tx))
-        .await
-        .unwrap();
+    let client = client.build().await.unwrap();
     let item = Proxy::new(
         &client,
         "org.example.Tray",

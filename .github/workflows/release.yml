@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    name: Build and publish x86-64 Arch package
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Test and build on Arch Linux
+        shell: bash
+        run: |
+          mkdir -p dist
+          docker run --rm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/dist,target=/output" \
+            --env RELEASE_TAG \
+            archlinux:base-devel bash -euo pipefail -c '
+              pacman -Syu --noconfirm --needed rust gtk4 cairo python python-dbus systemd
+              useradd --create-home builder
+              cp -r /source /home/builder/project
+              chown -R builder:builder /home/builder/project
+              cd /home/builder/project
+              runuser -u builder -- cargo test --locked
+              runuser -u builder -- ./packaging/build-arch-release.sh "$RELEASE_TAG"
+              cp -- dist/*.pkg.tar.zst dist/SHA256SUMS /output/
+            '
+
+      - name: Publish tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          gh release create "$RELEASE_TAG" dist/*.pkg.tar.zst dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

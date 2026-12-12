@@ -3,14 +3,17 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use zbus::connection::Builder;
 
-pub async fn pair() -> (Connection, Connection) {
+pub fn peer_builders() -> (Builder<'static>, Builder<'static>) {
     let (a, b) = zbus::connection::socket::Channel::pair();
     let guid = zbus::Guid::generate();
     let server = Builder::authenticated_socket(a, guid.clone())
         .unwrap()
         .p2p();
     let client = Builder::authenticated_socket(b, guid).unwrap().p2p();
-    // Allow the server dispatcher to subscribe before a mock receives calls.
+    (server, client)
+}
+pub async fn pair() -> (Connection, Connection) {
+    let (server, client) = peer_builders();
     tokio::try_join!(server.build(), client.build()).unwrap()
 }
 async fn run_script(name: &str, scenario: &str) -> Vec<Device> {
@@ -324,9 +327,10 @@ fn startup_registers_control_from_sync_main() {
         .enable_all()
         .build()
         .unwrap();
-    let (server, client) = rt.block_on(pair());
     let (tx, mut rx) = mpsc::unbounded_channel();
-    assert!(rt.block_on(register_control(&server, tx)).unwrap());
+    let (server, client) = peer_builders();
+    let _server = rt.block_on(register_control(server, tx)).unwrap().unwrap();
+    let client = rt.block_on(client.build()).unwrap();
     rt.block_on(async {
         tokio::time::timeout(Duration::from_secs(3), async {
             client

@@ -1,0 +1,17 @@
+pkgname=razer-battery-tray
+pkgver=${RAZER_PACKAGE_VERSION:?Run packaging/build-arch-release.sh}
+pkgrel=1
+pkgdesc='Tray battery indicators for OpenRazer and BlackShark devices'
+arch=('x86_64')
+url='https://github.com/Johannes7k75/razer-battery-tray'
+license=('LicenseRef-Unspecified')
+depends=('cairo' 'gcc-libs' 'glib2' 'glibc' 'gtk4' 'python' 'python-dbus' 'systemd')
+optdepends=('openrazer-daemon: OpenRazer battery collector')
+source=('razer-battery-tray' 'razer-battery-tray.service')
+options=('!strip' '!debug')
+
+package() {
+    install -Dm755 "$srcdir/razer-battery-tray" "$pkgdir/usr/bin/razer-battery-tray"
+    install -Dm644 "$srcdir/razer-battery-tray.service" \
+        "$pkgdir/usr/lib/systemd/user/razer-battery-tray.service"
+}
