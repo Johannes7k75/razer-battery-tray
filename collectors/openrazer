@@ -1,0 +1,74 @@
+#!/usr/bin/python3
+"""Query battery-capable OpenRazer devices and emit a version 1 report."""
+import json
+import sys
+import xml.etree.ElementTree as ET
+
+import dbus
+
+
+def log_power_error(error):
+    # OpenRazer reports an unplugged wireless device as a driver read timeout.
+    if error.get_dbus_name() != "org.freedesktop.DBus.Python.TimeoutError":
+        print(error, file=sys.stderr)
+
+
+def read_device(bus, serial):
+    obj = bus.get_object("org.razer", f"/org/razer/device/{serial}", introspect=False)
+    xml = dbus.Interface(obj, "org.freedesktop.DBus.Introspectable").Introspect(timeout=1)
+    power_api = ET.fromstring(xml).find("interface[@name='razer.device.power']")
+    if power_api is None or power_api.find("method[@name='getBattery']") is None:
+        return None
+
+    misc = dbus.Interface(obj, "razer.device.misc")
+    power = dbus.Interface(obj, "razer.device.power")
+    device = {
+        "id": str(serial),
+        "serial": str(serial),
+        "name": str(misc.getDeviceName(timeout=1)),
+        "kind": "other",
+        "connected": False,
+    }
+    try:
+        device["kind"] = str(misc.getDeviceType(timeout=1)).lower()
+    except dbus.DBusException:
+        pass
+    try:
+        level = float(power.getBattery(timeout=1))
+        if level < 0:
+            return device
+        if level <= 100:
+            device["battery"] = int(level + 0.5)
+    except dbus.DBusException as error:
+        log_power_error(error)
+    if power_api.find("method[@name='isCharging']") is not None:
+        try:
+            device["charging"] = bool(power.isCharging(timeout=1))
+        except dbus.DBusException as error:
+            log_power_error(error)
+    # The receiver stays enumerated when the mouse powers off. A successful
+    # reading (including 0% or charging=False) confirms a responding device.
+    device["connected"] = "battery" in device or "charging" in device
+    return device
+
+
+def collect(bus):
+    manager = bus.get_object("org.razer", "/org/razer", introspect=False)
+    serials = dbus.Interface(manager, "razer.devices").getDevices(timeout=2)
+    devices = []
+    for serial in serials:
+        try:
+            device = read_device(bus, serial)
+            if device is not None:
+                devices.append(device)
+        except (dbus.DBusException, ET.ParseError, ValueError) as error:
+            print(f"{serial}: {error}", file=sys.stderr)
+    return devices
+
+
+if __name__ == "__main__":
+    try:
+        devices = collect(dbus.SessionBus())
+    except dbus.DBusException as error:
+        sys.exit(str(error))
+    print(json.dumps({"version": 1, "devices": devices}))

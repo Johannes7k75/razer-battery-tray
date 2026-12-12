@@ -1,0 +1,45 @@
+#!/usr/bin/python3
+"""Read one headset from blacksharkd and emit a version 1 battery report."""
+import json
+import sys
+
+import dbus
+
+INTERFACE = "net.blackshark1.Headset"
+
+
+def collect(bus):
+    headset = bus.get_object("net.blackshark1", "/net/blackshark1/Headset", introspect=False)
+    properties = dbus.Interface(headset, "org.freedesktop.DBus.Properties")
+    connected = bool(properties.Get(INTERFACE, "Connected", timeout=1))
+    device = {
+        "id": "headset",
+        "name": "BlackShark V2 X HyperSpeed",
+        "kind": "headset",
+        "connected": connected,
+    }
+    if connected:
+        try:
+            level, charging = dbus.Interface(headset, INTERFACE).GetBattery(timeout=2)
+            if 0 <= level <= 100:
+                device.update(battery=int(level), charging=bool(charging))
+        except dbus.DBusException as error:
+            print(error, file=sys.stderr)
+
+        if "battery" not in device:
+            try:
+                cached = properties.Get(INTERFACE, "BatteryPercentage", timeout=1)
+                if 0 <= cached <= 100:
+                    device["battery"] = int(cached)
+            except dbus.DBusException as error:
+                print(error, file=sys.stderr)
+
+    return [device]
+
+
+if __name__ == "__main__":
+    try:
+        devices = collect(dbus.SessionBus())
+    except dbus.DBusException as error:
+        sys.exit(str(error))
+    print(json.dumps({"version": 1, "devices": devices}))
